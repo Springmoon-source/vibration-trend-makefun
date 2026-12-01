@@ -12,6 +12,9 @@ Method (all analysis in log space, multiplicative noise becomes additive):
      split that best fits a constant+constant (step) or constant+linear
      (rise) model; classify the post-onset shape as sustained_rise /
      step_stable / spike_recovery, or no_change when no shift is real.
+     The spike scan rejects windows spanning >20 days (an operating
+     level, not a spike); before a rise fit, an operating-level block
+     hugging the onset is stripped back to baseline and the fit rerun.
   4. Confirmation guardrails: a change needs >=6 readings spanning >=10d
      before onset and >=7 readings spanning >=14d after it; a clear
      departure only at the very tail (2-5 elevated readings) is rule C ->
