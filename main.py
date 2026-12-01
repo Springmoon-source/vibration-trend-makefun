@@ -167,6 +167,55 @@ def seg_slope(ps, a, b):
     return (n * sty - st * sy) / den
 
 
+def _clean_blocks_before_rise(bins, pre_r, last_r):
+    """Detect an operating-level block hugging a rise's onset and replace
+    its bins with the pre-block baseline level, then the caller re-fits
+    the rise shape on the cleaned series. A block is an abrupt step up
+    (>=0.20 log) from a stable baseline, then a flat plateau of >=3 bins
+    spanning >=6 days, after which the level climbs further (the rise
+    itself). Two guards keep genuine rises out: the block must start
+    from the baseline (pre-block level within 0.20 of pre_r, so a block
+    sitting mid-rise, on top of an already-climbing level, is not
+    touched), and the plateau must span >=6 days (short flat stretches
+    of 4-5 days on a slow rise or from a glitch cluster are noise, not
+    blocks). Single pass only: cleaning iterates would eat the rise
+    itself, since the bins after a cleaned block look like another
+    block starting from the cleaned baseline."""
+    yb = [b[1] for b in bins]
+    nb = len(bins)
+    if last_r - pre_r < 0.25:
+        return None
+    for j in range(2, nb - 2):
+        pre3 = yb[max(0, j - 3):j]
+        if len(pre3) < 2:
+            continue
+        if max(pre3) - min(pre3) > 0.25:
+            continue  # pre-jump baseline not stable
+        base = median(pre3)
+        if abs(base - pre_r) > 0.20:
+            continue  # must start from the baseline, not mid-rise
+        if yb[j] - base < 0.20:
+            continue
+        k = j
+        while k + 1 < nb and abs(yb[k + 1] - yb[j]) < 0.15:
+            k += 1
+        if k - j + 1 < 3:
+            continue
+        if max(yb[j:k + 1]) - min(yb[j:k + 1]) > 0.20:
+            continue
+        if bins[k][0] - bins[j][0] < 6.0:
+            continue  # too short to be a block
+        if k + 1 >= nb:
+            continue
+        if max(yb[k + 1:]) - yb[j] < 0.25:
+            continue
+        yb = list(yb)
+        for i in range(j, k + 1):
+            yb[i] = base
+        return [(tb, yb[i], vb, c) for i, (tb, _y, vb, c) in enumerate(bins)]
+    return None
+
+
 def _rise_fit(bins):
     """Fit a sustained rise as y = a + b*g((t-tau)/D): the pre level is
     constant, then the level climbs along shape g to a plateau. Grid over
@@ -325,6 +374,11 @@ def _spike_scan(bins, cum, t):
             if cum[b] - cum[a] < 3:
                 continue
             if bins[b - 1][0] - bins[a][0] < 2.0:
+                continue
+            # Width guardrail: a genuine spike is a multi-day elevation,
+            # not a sustained regime. A window spanning more than 20 days
+            # is an operating level, however high it sits.
+            if bins[b - 1][0] - bins[a][0] > 20.0:
                 continue
             # a one-bin window is a spike only if that bin spans >=2 days
             if b - a == 1 and t[cum[b] - 1] - t[cum[a]] < 2.0:
@@ -502,6 +556,14 @@ def classify(t_all, v_all):
     # --- onset ---------------------------------------------------------------
     if label == "sustained_rise":
         tau, _sse = _rise_fit(bins)
+        # An operating block hugging the true onset merges with the rise
+        # in the shape fit; strip the block's bins back to baseline and
+        # re-fit on the cleaned series, so tau lands on the climb.
+        cleaned = _clean_blocks_before_rise(bins, pre_r, last_r)
+        if cleaned is not None:
+            tau2, _sse2 = _rise_fit(cleaned)
+            if tau2 is not None:
+                tau = tau2
         if tau is not None:
             onset = tau
         else:
